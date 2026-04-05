@@ -1,0 +1,112 @@
+#!/bin/bash
+set -euo pipefail
+
+readonly AUTOSSH_SOCKS5_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# shellcheck source=lib/common.sh
+source "$AUTOSSH_SOCKS5_ROOT/lib/common.sh"
+# shellcheck source=lib/sanitize.sh
+source "$AUTOSSH_SOCKS5_ROOT/lib/sanitize.sh"
+# shellcheck source=lib/config.sh
+source "$AUTOSSH_SOCKS5_ROOT/lib/config.sh"
+# shellcheck source=lib/state.sh
+source "$AUTOSSH_SOCKS5_ROOT/lib/state.sh"
+# shellcheck source=lib/ports.sh
+source "$AUTOSSH_SOCKS5_ROOT/lib/ports.sh"
+# shellcheck source=lib/ufw.sh
+source "$AUTOSSH_SOCKS5_ROOT/lib/ufw.sh"
+# shellcheck source=lib/remote.sh
+source "$AUTOSSH_SOCKS5_ROOT/lib/remote.sh"
+# shellcheck source=lib/tunnel.sh
+source "$AUTOSSH_SOCKS5_ROOT/lib/tunnel.sh"
+# shellcheck source=lib/vm.sh
+source "$AUTOSSH_SOCKS5_ROOT/lib/vm.sh"
+
+main() {
+    local debug_mode=false
+    local -a args=()
+    local arg
+
+    for arg in "$@"; do
+        case "$arg" in
+            --debug)
+                debug_mode=true
+                CONFIG[DEBUG]="true"
+                ;;
+            *)
+                args+=("$arg")
+                ;;
+        esac
+    done
+
+    set -- "${args[@]}"
+
+    load_config
+    init_environment
+
+    local command="${1:-help}"
+    case "$command" in
+        create)
+            if [[ $# -lt 2 ]]; then
+                log "ERROR" "请提供虚拟机名称"
+                usage
+                exit 1
+            fi
+            create_vm_wrapper "${@:2}"
+            ;;
+        delete)
+            if [[ $# -lt 2 ]]; then
+                log "ERROR" "请提供虚拟机名称"
+                usage
+                exit 1
+            fi
+            delete_vm "$2" "${3:-false}"
+            ;;
+        list)
+            list_vms "${2:-}"
+            ;;
+        show)
+            if [[ $# -lt 2 ]]; then
+                log "ERROR" "请提供虚拟机名称"
+                usage
+                exit 1
+            fi
+            show_vm "$2"
+            ;;
+        port)
+            port_management "${@:2}"
+            ;;
+        debug)
+            if [[ $# -lt 2 ]]; then
+                log "ERROR" "请提供虚拟机名称"
+                usage
+                exit 1
+            fi
+            debug_vm "$2"
+            ;;
+        upload)
+            if [[ $# -lt 3 ]]; then
+                log "ERROR" "请提供虚拟机名称和文件路径"
+                usage
+                exit 1
+            fi
+            local files_list
+            IFS=',' read -ra files_array <<< "${*:3}"
+            files_list=$(IFS=','; echo "${files_array[*]}")
+            upload_vm_files "$2" "$files_list"
+            ;;
+        help|--help|-h)
+            usage
+            ;;
+        *)
+            log "ERROR" "未知命令: $command"
+            usage
+            exit 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+    main "$@"
+fi

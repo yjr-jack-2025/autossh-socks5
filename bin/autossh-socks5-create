@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+
+readonly AUTOSSH_SOCKS5_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$AUTOSSH_SOCKS5_ROOT/lib/common.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/sanitize.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/config.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/state.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/ports.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/ufw.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/remote.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/tunnel.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/vm.sh"
+
+mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
+load_config
+init_environment
+
+if [[ $# -lt 1 ]]; then
+    log "ERROR" "请提供虚拟机名称"
+    usage
+    exit 1
+fi
+
+create_vm_wrapper "$@"

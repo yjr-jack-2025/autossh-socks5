@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+readonly AUTOSSH_SOCKS5_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$AUTOSSH_SOCKS5_ROOT/lib/common.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/sanitize.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/config.sh"
+source "$AUTOSSH_SOCKS5_ROOT/lib/install.sh"
+check_root
+install_packages
