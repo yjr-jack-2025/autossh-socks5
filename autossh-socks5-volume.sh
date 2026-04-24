@@ -305,6 +305,7 @@ resolve_region() {
 
 resolve_unique_volume_name() {
     local base_volume_name="$VOLUME_NAME"
+    local default_mount_point="$(sanitize_path "/mnt/$VOLUME_NAME")"
     local requested_mount_point="$MOUNT_POINT"
     local volume_lines
     local same_region_lines
@@ -324,7 +325,7 @@ resolve_unique_volume_name() {
 
         suffix=$((suffix + 1))
         VOLUME_NAME=$(sanitize_param "${base_volume_name}-${suffix}")
-        if [[ -n "$requested_mount_point" ]]; then
+        if [[ -n "$requested_mount_point" ]] && [[ "$requested_mount_point" != "$default_mount_point" ]]; then
             MOUNT_POINT="$requested_mount_point"
         else
             MOUNT_POINT=$(sanitize_path "/mnt/$VOLUME_NAME")
@@ -335,8 +336,6 @@ resolve_unique_volume_name() {
 }
 
 create_volume() {
-    resolve_unique_volume_name
-
     log "INFO" "正在创建 Volume: name=$VOLUME_NAME, size=$VOLUME_SIZE, region=$REGION"
     local volume_id
     volume_id=$(runuser -u "$AUTOSSH_SOCKS5_USER" -- doctl compute volume create "$VOLUME_NAME" \
@@ -440,6 +439,48 @@ VOLUME_NAME=$quoted_volume_name
 MOUNT_POINT=$quoted_mount_point
 DEVICE_PATH="/dev/disk/by-id/DO_Volume_\$VOLUME_NAME"
 SCSI_DEVICE_PATH="/dev/disk/by-id/scsi-0DO_Volume_\$VOLUME_NAME"
+REAL_DEVICE_PATH=""
+CURRENT_SOURCE=""
+UUID=""
+
+resolve_device_path() {
+    local candidate="\$1"
+
+    if [[ ! -e "\$candidate" ]]; then
+        return 1
+    fi
+
+    if command -v readlink >/dev/null 2>&1; then
+        readlink -f "\$candidate"
+    else
+        printf '%s\n' "\$candidate"
+    fi
+}
+
+wait_for_uuid() {
+    local primary_device="\$1"
+    local fallback_device="\$2"
+    local uuid=""
+    local candidate
+
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        for candidate in "\$primary_device" "\$fallback_device"; do
+            [[ -z "\$candidate" ]] && continue
+            uuid=\$(blkid -s UUID -o value "\$candidate" 2>/dev/null || true)
+            if [[ -n "\$uuid" ]]; then
+                printf '%s\n' "\$uuid"
+                return 0
+            fi
+        done
+
+        if command -v udevadm >/dev/null 2>&1; then
+            udevadm settle >/dev/null 2>&1 || true
+        fi
+        sleep 1
+    done
+
+    return 1
+}
 
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     if [[ -e "\$DEVICE_PATH" ]]; then
@@ -457,32 +498,47 @@ if [[ ! -e "\$DEVICE_PATH" ]]; then
     exit 1
 fi
 
-echo "找到设备: \$DEVICE_PATH"
+REAL_DEVICE_PATH=\$(resolve_device_path "\$DEVICE_PATH" || true)
+if [[ -z "\$REAL_DEVICE_PATH" ]]; then
+    REAL_DEVICE_PATH="\$DEVICE_PATH"
+fi
 
-if blkid "\$DEVICE_PATH" >/dev/null 2>&1; then
+echo "找到设备: device_path=\$DEVICE_PATH, real_device_path=\$REAL_DEVICE_PATH"
+
+if blkid "\$REAL_DEVICE_PATH" >/dev/null 2>&1 || blkid "\$DEVICE_PATH" >/dev/null 2>&1; then
     echo "设备已有文件系统，跳过格式化"
 else
-    echo "正在格式化设备为 ext4"
-    mkfs.ext4 -F "\$DEVICE_PATH"
+    echo "正在格式化设备为 ext4: \$REAL_DEVICE_PATH"
+    mkfs.ext4 -F "\$REAL_DEVICE_PATH"
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm settle >/dev/null 2>&1 || true
+    fi
+    sleep 2
 fi
 
 mkdir -p "\$MOUNT_POINT"
 
 if mountpoint -q "\$MOUNT_POINT"; then
-    current_source=$(findmnt -n -o SOURCE --target "\$MOUNT_POINT" || true)
-    echo "挂载点已存在: \$MOUNT_POINT (source: \$current_source)"
+    CURRENT_SOURCE=\$(findmnt -n -o SOURCE --target "\$MOUNT_POINT" || true)
+    echo "挂载点已存在: \$MOUNT_POINT (source: \$CURRENT_SOURCE)"
+    if [[ -n "\$CURRENT_SOURCE" ]]; then
+        UUID=\$(wait_for_uuid "\$CURRENT_SOURCE" "\$REAL_DEVICE_PATH" || true)
+    fi
 else
-    mount -o discard,defaults "\$DEVICE_PATH" "\$MOUNT_POINT"
+    mount -o discard,defaults "\$REAL_DEVICE_PATH" "\$MOUNT_POINT"
     echo "已挂载到: \$MOUNT_POINT"
 fi
 
-uuid=$(blkid -s UUID -o value "\$DEVICE_PATH")
-if [[ -z "\$uuid" ]]; then
-    echo "错误: 无法获取设备 UUID" >&2
+if [[ -z "\$UUID" ]]; then
+    UUID=\$(wait_for_uuid "\$REAL_DEVICE_PATH" "\$DEVICE_PATH" || true)
+fi
+
+if [[ -z "\$UUID" ]]; then
+    echo "错误: 无法获取设备 UUID (device_path=\$DEVICE_PATH, real_device_path=\$REAL_DEVICE_PATH, current_source=\$CURRENT_SOURCE)" >&2
     exit 1
 fi
 
-fstab_entry="UUID=\$uuid \$MOUNT_POINT ext4 defaults,nofail,discard 0 0"
+fstab_entry="UUID=\$UUID \$MOUNT_POINT ext4 defaults,nofail,discard 0 0"
 if grep -Fq "\$fstab_entry" /etc/fstab; then
     echo "/etc/fstab 已存在对应条目"
 else
@@ -638,6 +694,11 @@ main() {
     check_doctl
     resolve_droplet_metadata
     resolve_region
+
+    if [[ "$ACTION" == "create" ]]; then
+        resolve_unique_volume_name
+    fi
+
     init_volume_state
 
     if [[ "$ACTION" == "delete" ]]; then
@@ -658,6 +719,7 @@ main() {
     local volume_id
     volume_id=$(create_volume)
     VOLUME_ID="$volume_id"
+    init_volume_state
     save_volume_state "CREATED" "$volume_id"
     attach_volume "$volume_id"
     wait_for_attachment "$volume_id"

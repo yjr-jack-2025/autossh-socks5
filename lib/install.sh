@@ -242,6 +242,46 @@ update_config_key_id() {
     return 1
 }
 
+get_config_key_ids() {
+    if [[ ! -f "$CONFIG_FILE" ]]; then
+        return 0
+    fi
+
+    grep -E '^DO_SSH_KEY_IDS=' "$CONFIG_FILE" | tail -n 1 | cut -d'=' -f2-
+}
+
+confirm_update_config_key_id() {
+    local new_key_id="$1"
+    local current_key_ids
+
+    if [[ -z "$new_key_id" ]] || [[ ! "$new_key_id" =~ ^[0-9]+$ ]]; then
+        log "ERROR" "无效的SSH密钥ID: $new_key_id"
+        return 1
+    fi
+
+    current_key_ids=$(get_config_key_ids)
+
+    if [[ "$current_key_ids" == "$new_key_id" ]]; then
+        log "INFO" "配置中的 DO_SSH_KEY_IDS 已是目标值，跳过写回"
+        return 0
+    fi
+
+    if [[ -z "$current_key_ids" ]]; then
+        if ! prompt_yes_no "是否将新上传的 SSH 密钥ID写入配置文件? [y/N]: " "N"; then
+            log "INFO" "跳过写入 DO_SSH_KEY_IDS"
+            return 0
+        fi
+    else
+        log "WARNING" "检测到现有 DO_SSH_KEY_IDS=$current_key_ids"
+        if ! prompt_yes_no "是否将 DO_SSH_KEY_IDS 替换为新上传的密钥ID $new_key_id? [y/N]: " "N"; then
+            log "INFO" "保留现有 DO_SSH_KEY_IDS，不修改配置文件"
+            return 0
+        fi
+    fi
+
+    update_config_key_id "$new_key_id"
+}
+
 prompt_yes_no() {
     local prompt_message="$1"
     local default_value="${2:-N}"
@@ -378,7 +418,7 @@ upload_ssh_key() {
     if [[ -n "$key_id" ]] && [[ "$key_id" =~ ^[0-9]+$ ]]; then
         log "SUCCESS" "SSH密钥上传成功 (ID: $key_id)"
         log "INFO" "密钥名称: $key_name"
-        update_config_key_id "$key_id"
+        confirm_update_config_key_id "$key_id"
         return 0
     fi
 
@@ -496,20 +536,31 @@ show_post_install() {
     echo "  2. 创建第一个虚拟机:"
     echo "     autossh-socks5 create myvm"
     echo ""
-    echo "  3. 查询可用镜像:"
+    echo "  3. 管理 Volume:"
+    echo "     autossh-socks5-volume --help"
+    echo "     autossh-socks5-volume create -V data-volume --volume-size 30GiB"
+    echo ""
+    echo "  4. 查询可用镜像:"
     echo "     autossh-socks5 images"
     echo ""
-    echo "  4. 查看帮助:"
+    echo "  5. 查看帮助:"
     echo "     autossh-socks5 help"
     echo ""
 }
 
 install_main_script() {
     local script_path="/usr/local/bin/autossh-socks5"
+    local volume_script_path="/usr/local/bin/autossh-socks5-volume"
     local install_root="/usr/local/lib/autossh-socks5"
+    local runtime_script_path="$install_root/autossh-socks5-volume.sh"
 
     [[ ! -f "$AUTOSSH_SOCKS5_ROOT/bin/autossh-socks5" ]] && {
         log "ERROR" "找不到 bin/autossh-socks5，请确保在正确的目录运行"
+        exit 1
+    }
+
+    [[ ! -f "$AUTOSSH_SOCKS5_ROOT/autossh-socks5-volume.sh" ]] && {
+        log "ERROR" "找不到 autossh-socks5-volume.sh，请确保在正确的目录运行"
         exit 1
     }
 
@@ -517,7 +568,8 @@ install_main_script() {
     rm -rf "$install_root"
     mkdir -p "$install_root"
     cp -r "$AUTOSSH_SOCKS5_ROOT/bin" "$AUTOSSH_SOCKS5_ROOT/lib" "$install_root/"
-    chmod +x "$install_root/bin/autossh-socks5"
+    cp "$AUTOSSH_SOCKS5_ROOT/autossh-socks5-volume.sh" "$runtime_script_path"
+    chmod +x "$install_root/bin/autossh-socks5" "$runtime_script_path"
 
     cat > "$script_path" <<EOF
 #!/bin/bash
@@ -527,7 +579,15 @@ exec "\$AUTOSSH_SOCKS5_ROOT/bin/autossh-socks5" "\$@"
 EOF
     chmod +x "$script_path"
 
+    cat > "$volume_script_path" <<EOF
+#!/bin/bash
+set -euo pipefail
+exec "$runtime_script_path" "\$@"
+EOF
+    chmod +x "$volume_script_path"
+
     log "SUCCESS" "主脚本安装完成: $script_path"
+    log "SUCCESS" "Volume 命令安装完成: $volume_script_path"
 }
 
 install_all() {
