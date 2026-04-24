@@ -65,6 +65,9 @@ main() {
         list)
             list_vms "${2:-}"
             ;;
+        images)
+            list_images "${2:-}"
+            ;;
         show)
             if [[ $# -lt 2 ]]; then
                 log "ERROR" "请提供虚拟机名称"

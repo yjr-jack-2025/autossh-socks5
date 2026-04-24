@@ -102,8 +102,10 @@ systemctl restart sshd
 sleep 3
 
 echo "移除默认SSH端口..."
-ufw delete allow 22/tcp
-ufw reload
+if [[ "$ssh_port" != "22" ]]; then
+    ufw delete allow 22/tcp
+    ufw reload
+fi
 
 echo "配置自动更新..."
 sed -i 's|^//Unattended-Upgrade::Remove-Unused-Dependencies "false";|Unattended-Upgrade::Remove-Unused-Dependencies "true";|' /etc/apt/apt.conf.d/50unattended-upgrades

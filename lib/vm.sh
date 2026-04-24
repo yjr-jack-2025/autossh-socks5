@@ -23,6 +23,20 @@ create_vm() {
 
     debug_log "开始创建虚拟机: name=$vm_name, tags=$tags, region=$region, size=$size, image=$image, ssh_port=$ssh_port, local_port=$local_port, ssh_key_ids=$ssh_key_ids"
 
+    local missing_configs=()
+    [[ -z "$region" ]] && missing_configs+=("REGION")
+    [[ -z "$size" ]] && missing_configs+=("SIZE")
+    [[ -z "$image" ]] && missing_configs+=("IMAGE")
+    [[ -z "$ssh_key_ids" ]] && missing_configs+=("DO_SSH_KEY_IDS")
+
+    if [[ ${#missing_configs[@]} -gt 0 ]]; then
+        log "ERROR" "创建虚拟机缺少必需配置项: ${missing_configs[*]}"
+        if [[ " ${missing_configs[*]} " == *" IMAGE "* ]]; then
+            log "ERROR" "请在配置文件中设置 IMAGE，或执行 autossh-socks5 create <name> --image <slug>。可先运行 autossh-socks5 images 查询可用 slug。"
+        fi
+        return 1
+    fi
+
     local_port=$(allocate_local_port "$vm_name" "$local_port")
     [[ $? -ne 0 ]] && return 1
 
@@ -217,6 +231,27 @@ list_vms() {
     done
 }
 
+list_images() {
+    local filter="${1:-}"
+    filter=$(sanitize_param "$filter")
+
+    debug_log "列出镜像: filter=$filter"
+    log "INFO" "当前可用镜像列表:"
+    echo "----------------------------------------"
+
+    local command="runuser -u $AUTOSSH_SOCKS5_USER -- doctl compute image list --format 'ID,Distribution,Name,Slug,Public' 2>/dev/null"
+    if [[ -n "$filter" ]]; then
+        command+=" | grep -i -- '$filter'"
+    fi
+    command+=" || echo '无法获取镜像列表'"
+
+    if [[ -n "$filter" ]]; then
+        run_command "获取DigitalOcean镜像列表（带过滤）" "$command" warn
+    else
+        run_command "获取DigitalOcean镜像列表" "$command" warn
+    fi
+}
+
 show_vm() {
     local vm_name="$1"
     vm_name=$(sanitize_param "$vm_name")
@@ -390,6 +425,7 @@ autossh-socks5 虚拟机管理工具
   create <name>          创建新虚拟机
   delete <name>          删除虚拟机
   list                   列出所有虚拟机
+  images                 列出可用镜像
   show <name>            查看虚拟机详情
   port <subcmd>          端口管理
   debug <name>           调试虚拟机
@@ -400,7 +436,7 @@ autossh-socks5 虚拟机管理工具
   -t, --tags <tags>        虚拟机标签，用逗号分隔
   -r, --region <region>    区域
   -s, --size <size>        型号
-  -i, --image <image>      镜像
+  -i, --image <image>      镜像（可先用 images 查询可用 slug）
   -p, --ssh-port <port>    SSH端口
   -l, --local-port <port>  本地SOCKS5端口 (0=自动分配)
   -k, --ssh-keys <ids>     SSH密钥IDs，用逗号分隔（覆盖配置）

@@ -129,19 +129,6 @@ load_config() {
         esac
     done < "$CONFIG_FILE"
 
-    local missing_configs=()
-    local required_key
-    for required_key in REGION SIZE IMAGE DO_SSH_KEY_IDS; do
-        if [[ -z "${CONFIG[$required_key]}" ]]; then
-            missing_configs+=("$required_key")
-        fi
-    done
-
-    if [[ ${#missing_configs[@]} -gt 0 ]]; then
-        log "ERROR" "缺少必需配置项: ${missing_configs[*]}"
-        exit 1
-    fi
-
     debug_log "配置加载完成"
 }
 
