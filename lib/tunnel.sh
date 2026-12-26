@@ -85,11 +85,13 @@ EOF
 
 stop_tunnel() {
     local vm_name="$1"
+    local status=0
 
     vm_name=$(sanitize_param "$vm_name")
 
-    run_command "停止隧道服务" "systemctl stop 'autossh-socks5-$vm_name.service' 2>/dev/null || true" warn
-    run_command "禁用隧道服务" "systemctl disable 'autossh-socks5-$vm_name.service' 2>/dev/null || true" warn
-    run_command "删除服务文件" "rm -f '/etc/systemd/system/autossh-socks5-$vm_name.service'" warn
-    run_command "重新加载systemd" "systemctl daemon-reload" warn
+    run_command "停止隧道服务" "systemctl stop 'autossh-socks5-$vm_name.service'" warn || status=1
+    run_command "禁用隧道服务" "systemctl disable 'autossh-socks5-$vm_name.service'" warn || status=1
+    run_command "删除服务文件" "rm -f '/etc/systemd/system/autossh-socks5-$vm_name.service'" warn || status=1
+    run_command "重新加载systemd" "systemctl daemon-reload" warn || status=1
+    return "$status"
 }

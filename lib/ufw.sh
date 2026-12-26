@@ -58,9 +58,9 @@ update_ufw_rules() {
             debug_log "移除UFW规则: 端口 $local_port"
             if ufw delete allow "$local_port" 2>&1; then
                 log "SUCCESS" "UFW规则已移除: 端口 $local_port"
-                rm -f "$UFW_RULES_FILE.$vm_name" 2>/dev/null || true
             else
-                debug_log "移除UFW规则失败，可能规则不存在"
+                log "WARNING" "移除UFW规则失败，请检查端口 $local_port"
+                return 1
             fi
             ;;
         *)

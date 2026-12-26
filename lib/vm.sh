@@ -161,8 +161,12 @@ delete_vm() {
 
     local droplet_id="${vm_state[ID]:-}"
     local local_port="${vm_state[LOCAL_PORT]:-}"
+    local failed_steps=()
     droplet_id=$(sanitize_param "$droplet_id")
-    local_port=$(sanitize_port "$local_port")
+    if [[ -n "$local_port" ]] && ! local_port=$(sanitize_port "$local_port"); then
+        failed_steps+=("跳过UFW规则清理（状态文件中的本地端口无效）")
+        local_port=""
+    fi
 
     debug_log "删除虚拟机信息: id=$droplet_id, local_port=$local_port"
 
@@ -182,15 +186,24 @@ delete_vm() {
 
     log "INFO" "正在删除虚拟机 $vm_name..."
 
-    stop_tunnel "$vm_name"
+    stop_tunnel "$vm_name" || failed_steps+=("停止隧道")
 
-    [[ -n "$local_port" ]] && update_ufw_rules remove "$vm_name" "$local_port"
+    if [[ -n "$local_port" ]]; then
+        update_ufw_rules remove "$vm_name" "$local_port" || failed_steps+=("移除UFW规则")
+    fi
 
-    run_command "删除UFW应用定义" "rm -f '$UFW_RULES_FILE.$vm_name' 2>/dev/null || true" warn
-    run_command "删除Droplet" "runuser -u $AUTOSSH_SOCKS5_USER -- doctl compute droplet delete -f '$droplet_id' 2>&1" warn
-    run_command "删除状态文件" "rm -f '$STATE_DIR/$vm_name.state'" warn
-    run_command "清理临时目录" "rm -rf '$RUNTIME_DIR/$vm_name'" warn
-    run_command "从端口分配文件中移除" "sed -i '/^${vm_name}:/d' '$PORT_ALLOCATION_FILE' 2>/dev/null || true" warn
+    run_command "删除UFW应用定义" "rm -f '$UFW_RULES_FILE.$vm_name'" warn || failed_steps+=("删除UFW应用定义")
+    run_command "删除Droplet" "runuser -u '$AUTOSSH_SOCKS5_USER' -- doctl compute droplet delete -f '$droplet_id'" warn || failed_steps+=("删除Droplet（ID=$droplet_id，请核实云端状态）")
+    run_command "删除状态文件" "rm -f '$STATE_DIR/$vm_name.state'" warn || failed_steps+=("删除状态文件")
+    run_command "清理临时目录" "rm -rf '$RUNTIME_DIR/$vm_name'" warn || failed_steps+=("清理临时目录")
+    if [[ -e "$PORT_ALLOCATION_FILE" ]]; then
+        run_command "从端口分配文件中移除" "sed -i '/^${vm_name}:/d' '$PORT_ALLOCATION_FILE'" warn || failed_steps+=("移除端口分配记录")
+    fi
+
+    if (( ${#failed_steps[@]} )); then
+        log "WARNING" "虚拟机 $vm_name 删除流程已执行完毕，失败项：${failed_steps[*]}"
+        return 1
+    fi
 
     log "SUCCESS" "虚拟机 $vm_name 已删除"
 }
